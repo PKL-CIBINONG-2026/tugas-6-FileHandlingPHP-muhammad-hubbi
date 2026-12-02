@@ -37,10 +37,37 @@ jobs:
       - name: Render pages to static HTML
         run: |
           mkdir -p dist
-          for page in index about contact; do
-            curl -fsS "http://127.0.0.1:8000/$page.php" -o "dist/$page.html"
+
+          # 1. Salin semua file statis (css, js, gambar, dll), kecuali PHP & file dev
+          rsync -a \
+            --exclude='*.php' \
+            --exclude='.git' \
+            --exclude='.github' \
+            --exclude='vendor' \
+            --exclude='dist' \
+            --exclude='composer.*' \
+            ./ dist/
+
+          # 2. Render tiap file PHP jadi HTML
+          find . -type f -name "*.php" \
+            -not -path "./.git/*" \
+            -not -path "./vendor/*" \
+            -not -path "./dist/*" | while read -r f; do
+            path="${f#./}"
+            out="dist/${path%.php}.html"
+            mkdir -p "$(dirname "$out")"
+            if curl -fsS "http://127.0.0.1:8000/$path" -o "$out"; then
+              echo "OK   : $path -> $out"
+            else
+              echo "SKIP : $path (error/404)"
+              rm -f "$out"
+            fi
           done
-          cp -r assets dist/assets   # sesuaikan folder statis lo
+
+          # 3. Ubah link .php jadi .html di hasil render
+          find dist -name "*.html" -exec sed -i 's/\.php\([\"'"'"'?#]\)/.html\1/g' {} +
+
+          ls -R dist
 
       - uses: actions/upload-pages-artifact@v3
         with:
