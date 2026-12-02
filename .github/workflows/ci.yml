@@ -61,10 +61,4 @@ jobs:
           cat /tmp/php-server.log
           exit 1
 
-      # 7. Stop PHP Development Server
-      - name: Stop PHP Development Server
-        if: always()
-        run: |
-          if [ -f /tmp/php-server.pid ]; then
-            kill "$(cat /tmp/php-server.pid)" || true
-          fi
+
