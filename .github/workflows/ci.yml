@@ -1,0 +1,52 @@
+
+name: PHP CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Checkout repository
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Setup PHP
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: mbstring, pdo, pdo_mysql, mysqli, json, fileinfo
+          coverage: none
+
+      # 3. Verify PHP installation
+      - name: Check PHP version
+        run: php -v
+
+      # 4. Check PHP syntax
+      - name: PHP Syntax Check
+        run: |
+          find . -name "*.php" \
+            -not -path "./vendor/*" \
+            -print0 | xargs -0 -n1 php -l
+
+      # 5. Install Composer dependencies
+      - name: Install dependencies
+        if: hashFiles('composer.json') != ''
+        run: composer install --no-interaction --prefer-dist
+
+      # 6. Run tests
+      - name: Run tests
+        if: hashFiles('composer.json') != ''
+        run: |
+          if [ -f vendor/bin/phpunit ]; then
+            vendor/bin/phpunit
+          else
+            echo "PHPUnit not configured. Skipping tests."
+          fi
