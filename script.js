@@ -30,6 +30,16 @@ class CashierApp {
     this.selectedHint = document.getElementById("selected-hint");
     this.bindProductEvents();
     this.bindImportEvents();
+    this.bindPaginationAndLimit();
+  }
+
+  bindPaginationAndLimit(){
+    document.getElementById("page-limit").addEventListener('change', function(event){
+      const params = new URLSearchParams(window.location.search);
+      params.set('limit', this.value);
+      params.set('page', 1);
+      window.location.search = params.toString();
+    });
   }
 
   getFields(ids) {
@@ -182,23 +192,7 @@ class CashierApp {
 
   bindCreateForm() {
     this.createForm.addEventListener("submit", (event) => {
-      event.preventDefault();
       this.updateTotal(this.createFields);
-
-      const body = document.querySelector("tbody");
-      const row = body.insertRow();
-      const values = this.createFields.map((field) => field.value);
-      [body.rows.length, ...values].forEach((value) => {
-        row.insertCell().textContent = value;
-      });
-
-      const actions = row.insertCell();
-      actions.innerHTML = '<button type="button" class="edit-button">Edit</button>';
-      actions.querySelector(".edit-button").addEventListener("click", () =>
-        this.openEditDialogFromRow(row),
-      );
-
-      this.createDialog.close();
     });
   }
 

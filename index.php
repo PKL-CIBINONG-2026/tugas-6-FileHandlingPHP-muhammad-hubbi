@@ -1,9 +1,19 @@
 <?php
 require_once __DIR__ . "/src/CsvService.php";
 
+session_start();
 $file = new fileService("./src/kasir.csv");
-$data = $file->readCSV();
+$data = $_SESSION['products'] ??= $file->readCSV();
 $error = '';
+
+$limitsPerPage = [10, 25, 50, 100];
+$_GET['limit'] = filter_var($_GET['limit'] ?? 10, FILTER_VALIDATE_INT);
+if (!in_array($_GET['limit'], $limitsPerPage, true)) $_GET['limit'] = 10;
+$_GET['page'] = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT) ?: 1;
+// var_dump([
+// 	$_GET,
+// 	$total_page
+// ]);
 
 if (isset($_GET['export'])) {
 	$format = $_GET['export'];
@@ -26,7 +36,7 @@ if (isset($_GET['export'])) {
 	}
 }
 
-if (isset($_POST['import']) && isset($_FILES['import_file'])) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_FILES['import_file'])) {
 	$extension = strtolower(pathinfo($_FILES['import_file']['name'], PATHINFO_EXTENSION));
 	$rows = false;
 	if ($_FILES['import_file']['error'] !== UPLOAD_ERR_OK) {
@@ -36,26 +46,39 @@ if (isset($_POST['import']) && isset($_FILES['import_file'])) {
 	} elseif ($extension === 'json') {
 		$rows = json_decode(file_get_contents($_FILES['import_file']['tmp_name']), true);
 	} elseif ($extension === 'csv') {
-		$rows = [];
-		$file = new fileService($_FILES['import_file']['tmp_name']);
-		$rows[] = $file->readCSV();
-		// $handle = fopen($_FILES['import_file']['tmp_name'], 'r');
-		// if ($handle) {
-		//     $headers = fgetcsv($handle);
-		//     if ($headers === ['NamaProduk', 'Jumlah', 'Harga', 'TotalHarga']) {
-		//         $rows = [];
-		//         while (($row = fgetcsv($handle)) !== false) {
-		//             if (count($row) !== count($headers)) { $rows = false; break; }
-		//             $rows[] = array_combine($headers, $row);
-		//         }
-		//     }
-		//     fclose($handle);
-		// }
+		$handle = fopen($_FILES['import_file']['tmp_name'], 'r');
+		if ($handle) {
+			$headers = fgetcsv($handle, null, ',', '"', '');
+			if (is_array($headers)) {
+				$headers = array_map(static function ($column) {
+					$column = preg_replace('/^\xEF\xBB\xBF/', '', (string) $column);
+					return trim($column);
+				}, $headers);
+			}
+			// if(){
+
+			// }
+
+			if ($headers === ['NamaProduk', 'Jumlah', 'Harga', 'TotalHarga']) {
+				$rows = [];
+				while (($row = fgetcsv($handle, null, ',', '"', '')) !== false) {
+					if (count($row) !== count($headers)) {
+						$rows = false;
+						break;
+					}
+					$rows[] = array_combine($headers, $row);
+				}
+			} else {
+				$rows = false;
+			}
+			fclose($handle);
+		}
 	} else {
 		$error = 'Format file harus CSV atau JSON.';
 	}
 
 	if ($error === '' && !is_array($rows)) $error = 'Isi file tidak valid.';
+	if ($error === '' && $rows === false) $error = 'Format header CSV tidak valid.';
 	if ($error === '' && count($rows) > 10000) $error = 'Maksimal 10.000 produk per impor.';
 	if ($error === '') {
 		$imported = [];
@@ -73,12 +96,7 @@ if (isset($_POST['import']) && isset($_FILES['import_file'])) {
 			}
 			$imported[] = ['NamaProduk' => $name, 'Jumlah' => $quantity, 'Harga' => $price, 'TotalHarga' => $quantity * $price];
 		}
-		if ($error === '' && $file->writeCSV($imported)) {
-			header('Location: ' . $_SERVER['PHP_SELF']);
-			exit;
-		} elseif ($error === '') {
-			$error = 'Gagal menyimpan hasil impor.';
-		}
+		if ($error === '') $data = array_merge($data, $imported);
 	}
 }
 // var_dump($data);
@@ -99,10 +117,6 @@ if (isset($_POST["submit"])) {
 		} else {
 			$data[] = $product;
 		}
-		if ($file->writeCSV($data)) {
-			header('Location: ' . $_SERVER['PHP_SELF']);
-			exit;
-		}
 		$error = 'Gagal menyimpan data produk.';
 	}
 }
@@ -111,15 +125,16 @@ if (isset($_POST['delete'])) {
 	$deleteIndex = filter_var($_POST['index'] ?? null, FILTER_VALIDATE_INT);
 	if ($deleteIndex !== false && isset($data[$deleteIndex])) {
 		array_splice($data, $deleteIndex, 1);
-		if ($file->writeCSV($data)) {
-			header('Location: ' . $_SERVER['PHP_SELF']);
-			exit;
-		}
-		$error = 'Gagal menghapus produk.';
 	} else {
 		$error = 'Produk yang akan dihapus tidak ditemukan.';
 	}
 }
+
+$_SESSION['products'] = $data;
+$total_page = max(1, (int) ceil(count($data) / $_GET['limit']));
+$_GET['page'] = min($_GET['page'], $total_page);
+$offset = ($_GET['page'] - 1) * $_GET['limit'];
+$pageData = array_slice($data, $offset, $_GET['limit'], true);
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -206,53 +221,86 @@ if (isset($_POST['delete'])) {
 				</thead>
 				<tbody>
 					<?php
-					$i = 1;
-					// var_dump($data);
-					foreach ($data as $item) {
+					foreach ($pageData as $index => $item) {
 					?>
 						<tr>
 							<td><input type="checkbox" name="selected" aria-label="Pilih <?= htmlspecialchars($item['NamaProduk'], ENT_QUOTES, 'UTF-8') ?>"></td>
-							<td><?= $i ?></td>
+							<td><?= $index + 1 ?></td>
 							<td><?= $item['NamaProduk'] ?></td>
 							<td><?= $item['Jumlah'] ?></td>
 							<td><?= $item['Harga'] ?></td>
 							<td><?= $item['TotalHarga'] ?></td>
 							<td>
 								<button type="button" class="edit-button"
-									data-index="<?= $i - 1 ?>"
+									data-index="<?= $index ?>"
 									data-name="<?= htmlspecialchars($item['NamaProduk'], ENT_QUOTES, 'UTF-8') ?>"
 									data-quantity="<?= htmlspecialchars($item['Jumlah'], ENT_QUOTES, 'UTF-8') ?>"
 									data-price="<?= htmlspecialchars($item['Harga'], ENT_QUOTES, 'UTF-8') ?>">Edit</button>
 								<form method="post" class="delete-form" style="display:inline">
 									<input type="hidden" name="delete" value="1">
-									<input type="hidden" name="index" value="<?= $i - 1 ?>">
+									<input type="hidden" name="index" value="<?= $index ?>">
 									<button type="submit" class="delete-button">Delete</button>
 								</form>
 							</td>
 						</tr>
-					<?php $i++;
-					} ?>
+					<?php } ?>
 				</tbody>
 			</table>
 		</div>
+		<nav class="pagination" aria-label="Navigasi halaman produk">
+			<div class="pagination-limit">
+				<label for="page-limit">Tampilkan</label>
+				<select id="page-limit" name="limit" aria-label="Jumlah produk per halaman">
+					<?php foreach ($limitsPerPage as $limit) {
+					?>
+						<option value="<?= $limit ?>" <?= $limit === $_GET['limit'] ? 'selected' : '' ?>><?= $limit ?></option>
+					<?php }
+					?>
+				</select>
+				<span>baris per halaman</span>
+			</div>
+			<div class="pagination-controls">
+				<span class="pagination-summary">
+					Menampilkan
+					<strong>
+						<?= count($data) ? $offset + 1 : 0 ?>–<?= min($offset + $_GET['limit'], count($data)) ?>
+					</strong>
+					dari
+					<strong><?= count($data) ?></strong>
+					produk</span>
+				<div class="pagination-buttons" aria-label="Pilih halaman">
+					<?php if ($total_page <= 3): ?>
+						<?php for ($page = 1; $page <= $total_page; $page++): ?>
+							<a class="page-button <?= $page === $_GET['page'] ? 'is-current' : '' ?>" <?= $page === $_GET['page'] ? 'aria-current="page"' : '' ?> href="?page=<?= $page ?>&amp;limit=<?= $_GET['limit'] ?>"><?= $page ?></a>
+						<?php endfor; ?>
+					<?php else: ?>
+						<?php for ($page = 1; $page <= 3; $page++): ?>
+							<a class="page-button <?= $page === $_GET['page'] ? 'is-current' : '' ?>" <?= $page === $_GET['page'] ? 'aria-current="page"' : '' ?> href="?page=<?= $page ?>&amp;limit=<?= $_GET['limit'] ?>"><?= $page ?></a>
+						<?php endfor; ?>
+						<span class="page-ellipsis" aria-hidden="true">…</span>
+						<a class="page-button <?= $total_page === $_GET['page'] ? 'is-current' : '' ?>" <?= $total_page === $_GET['page'] ? 'aria-current="page"' : '' ?> href="?page=<?= $total_page ?>&amp;limit=<?= $_GET['limit'] ?>"><?= $total_page ?></a>
+					<?php endif; ?>
+				</div>
+			</div>
+		</nav>
 		<dialog id="product-dialog">
 			<form id="product-form" action="" method="post">
 				<h2 id="dialog-title">Tambah Produk</h2>
 				<p class="field">
 					<label for="nama_produk">Nama Produk</label>
-					<input type="text" id="nama_produk" name="nama_produk">
+					<input type="text" id="nama_produk" name="NamaProduk" required>
 				</p>
 				<p class="field">
 					<label for="jumlah">Jumlah</label>
-					<input type="number" id="jumlah" name="jumlah">
+					<input type="number" id="jumlah" name="Jumlah" min="1" required>
 				</p>
 				<p class="field">
 					<label for="harga">Harga</label>
-					<input type="number" id="harga" name="harga">
+					<input type="number" id="harga" name="Harga" min="0" required>
 				</p>
 				<p class="field">
 					<label for="total_harga">Total Harga</label>
-					<input type="number" id="total_harga" name="total_harga" readonly>
+					<input type="number" id="total_harga" name="TotalHarga" readonly>
 				</p>
 				<div class="dialog-actions">
 					<button type="button" class="secondary" id="cancel-button">Batal</button>
