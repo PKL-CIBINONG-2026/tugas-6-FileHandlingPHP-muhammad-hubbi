@@ -1,64 +1,57 @@
-name: PHP CI
+name: Deploy to GitHub Pages
 
 on:
   push:
     branches: ["main"]
-
-  pull_request:
-    branches: ["main"]
-
   workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      # 1. Checkout repository
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      # 2. Setup PHP
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"
-          extensions: mbstring, pdo, pdo_mysql, mysqli, json, fileinfo
           coverage: none
 
-      # 3. Check PHP version
-      - name: Check PHP version
-        run: php -v
-
-      # 4. Validate PHP syntax
-      - name: PHP Syntax Check
-        run: |
-          find . -type f -name "*.php" \
-            -not -path "./.git/*" \
-            -not -path "./vendor/*" \
-            -print0 | xargs -0 -r -n1 php -l
-
-      # 5. Install Composer dependencies
       - name: Install Composer dependencies
         if: hashFiles('composer.json') != ''
         run: composer install --no-interaction --prefer-dist
 
-      # 6. Start PHP Development Server
-      - name: Start PHP Development Server
+      - name: Start PHP server
         run: |
           php -S 127.0.0.1:8000 -t . > /tmp/php-server.log 2>&1 &
-          echo $! > /tmp/php-server.pid
+          sleep 2
 
-          for i in {1..10}; do
-            if curl --silent --fail http://127.0.0.1:8000/ -o /dev/null; then
-              echo "PHP Server is running successfully!"
-              exit 0
-            fi
-            sleep 1
+      - name: Render pages to static HTML
+        run: |
+          mkdir -p dist
+          for page in index about contact; do
+            curl -fsS "http://127.0.0.1:8000/$page.php" -o "dist/$page.html"
           done
+          cp -r assets dist/assets   # sesuaikan folder statis lo
 
-          echo "PHP Server failed to start!"
-          cat /tmp/php-server.log
-          exit 1
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
 
-
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
